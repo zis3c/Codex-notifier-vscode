@@ -1145,8 +1145,12 @@ function startCodexLogWatcher() {
             );
           }
           if (stat.size < offset) {
+            // Rewritten or truncated log: re-read from the start, but never
+            // replay completions that predate this watcher.
             offset = 0;
+            historyNotBeforeMs = codexLogWatcherStartedAt;
             codexLogRemainders.set(source.key, "");
+            logDebug(`session tail reset source=${source.key} historyCutoff=${fmtTs(historyNotBeforeMs)}`);
           }
           if (stat.size === offset) continue;
 
