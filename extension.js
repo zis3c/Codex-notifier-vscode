@@ -13,7 +13,8 @@ const {
   parseSessionMetadata,
   parseUserMessageLine,
   parseRequestUserInputLine,
-  parseTaskCompleteLine
+  parseTaskCompleteLine,
+  resolveSessionTailState
 } = require("./session-events");
 const { buildToastFocusLaunchUri } = require("./toast-focus");
 const { createRemoteEventBridge } = require("./remote-events");
@@ -41,6 +42,7 @@ let output = null;
 let codexLogPoller = null;
 let codexLogOffsets = new Map();
 let codexLogRemainders = new Map();
+let codexLogHistoryCutoffs = new Map();
 let codexLogFilesCache = [];
 let codexLogFilesCacheAt = 0;
 let codexLogPollBusy = false;
@@ -609,6 +611,7 @@ function stopCodexLogWatcher() {
   }
   codexLogOffsets.clear();
   codexLogRemainders.clear();
+  codexLogHistoryCutoffs.clear();
   codexLogFilesCache = [];
   codexLogFilesCacheAt = 0;
   codexLogPollBusy = false;
@@ -1106,6 +1109,7 @@ function startCodexLogWatcher() {
         if (!live.has(known)) {
           codexLogOffsets.delete(known);
           codexLogRemainders.delete(known);
+          codexLogHistoryCutoffs.delete(known);
           codexSessionInfo.delete(known);
         }
       }
@@ -1129,34 +1133,30 @@ function startCodexLogWatcher() {
       for (const { source, stat, sessionInfo, workspaceMatch } of sessionSources) {
         try {
 
-          let offset = codexLogOffsets.get(source.key);
-          let historyNotBeforeMs;
-          if (offset == null) {
-            // Read a newly discovered source from byte zero so very short turns
-            // are not missed, but accept only completions produced after this
-            // watcher started and after this rollout was created. This prevents
-            // late remote discovery and resumed chats from replaying history.
-            offset = 0;
-            historyNotBeforeMs = codexLogWatcherStartedAt;
-            codexLogOffsets.set(source.key, offset);
+          const previousOffset = codexLogOffsets.get(source.key);
+          const tail = resolveSessionTailState(
+            previousOffset,
+            stat.size,
+            codexLogWatcherStartedAt,
+            codexLogHistoryCutoffs.get(source.key)
+          );
+          if (tail.reset) {
+            // Newly discovered or rewritten log: read from byte zero so very
+            // short turns are not missed, but never replay completions that
+            // predate this watcher. The cutoff outlives a truncate-to-zero
+            // poll so a later rewrite cannot replay history.
+            codexLogOffsets.set(source.key, tail.offset);
             codexLogRemainders.set(source.key, "");
+            codexLogHistoryCutoffs.set(source.key, tail.historyNotBeforeMs);
             logDebug(
-              `session tail start source=${source.key} offset=${offset} historyCutoff=${fmtTs(historyNotBeforeMs)}`
+              `session tail ${previousOffset == null ? "start" : "reset"} source=${source.key} offset=${tail.offset} historyCutoff=${fmtTs(tail.historyNotBeforeMs)}`
             );
           }
-          if (stat.size < offset) {
-            // Rewritten or truncated log: re-read from the start, but never
-            // replay completions that predate this watcher.
-            offset = 0;
-            historyNotBeforeMs = codexLogWatcherStartedAt;
-            codexLogRemainders.set(source.key, "");
-            logDebug(`session tail reset source=${source.key} historyCutoff=${fmtTs(historyNotBeforeMs)}`);
-          }
-          if (stat.size === offset) continue;
+          if (stat.size === tail.offset) continue;
 
-          const chunk = await readCodexSessionChunk(source, offset, stat.size);
+          const chunk = await readCodexSessionChunk(source, tail.offset, stat.size);
           codexLogOffsets.set(source.key, stat.size);
-          await processCodexSessionChunk(chunk, source, sessionInfo, stat.size, historyNotBeforeMs, workspaceMatch);
+          await processCodexSessionChunk(chunk, source, sessionInfo, stat.size, tail.historyNotBeforeMs, workspaceMatch);
         } catch (error) {
           logDebug(`session read failed source=${source.key} error=${String(error)}`);
         }

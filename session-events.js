@@ -176,6 +176,17 @@ function isCurrentUserMessageLine(line, historyNotBeforeMs) {
   }
 }
 
+function resolveSessionTailState(previousOffset, size, watcherStartedAt, previousHistoryNotBeforeMs) {
+  const reset = previousOffset == null || size < previousOffset;
+  return {
+    reset,
+    offset: reset ? 0 : previousOffset,
+    historyNotBeforeMs: reset || !Number.isFinite(previousHistoryNotBeforeMs)
+      ? watcherStartedAt
+      : previousHistoryNotBeforeMs
+  };
+}
+
 module.exports = {
   classifySessionMetadata,
   getUserMessageTurnId,
@@ -187,5 +198,6 @@ module.exports = {
   parseUserMessageLine,
   cleanUserPrompt,
   parseTaskCompleteLine,
-  parseTimestampMs
+  parseTimestampMs,
+  resolveSessionTailState
 };

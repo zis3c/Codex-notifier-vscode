@@ -8,7 +8,8 @@ const {
   cleanUserPrompt,
   parseUserMessageLine,
   parseTaskCompleteLine,
-  parseTimestampMs
+  parseTimestampMs,
+  resolveSessionTailState
 } = require("../session-events");
 
 function completionLine(turnId, completedAt) {
@@ -183,6 +184,57 @@ assert.strictEqual(parseTaskCompleteLine('{"type":"event_msg","payload":{"type":
 assert.strictEqual(
   parseRequestUserInputLine('{"type":"response_item","payload":{"type":"function_call","name":"shell_command"}}'),
   undefined
+);
+
+const newSource = resolveSessionTailState(undefined, 0, watcherStartedAtMs, undefined);
+assert.deepStrictEqual(
+  newSource,
+  { reset: true, offset: 0, historyNotBeforeMs: watcherStartedAtMs },
+  "a newly discovered session starts at zero with the watcher cutoff"
+);
+
+const shrunk = resolveSessionTailState(512, 128, watcherStartedAtMs, undefined);
+assert.deepStrictEqual(
+  shrunk,
+  { reset: true, offset: 0, historyNotBeforeMs: watcherStartedAtMs },
+  "a truncated log restarts at zero with the watcher cutoff"
+);
+
+const truncatedEmpty = resolveSessionTailState(512, 0, watcherStartedAtMs, undefined);
+assert.strictEqual(truncatedEmpty.reset, true);
+const rewrittenAfterEmpty = resolveSessionTailState(
+  truncatedEmpty.offset,
+  900,
+  watcherStartedAtMs,
+  truncatedEmpty.historyNotBeforeMs
+);
+assert.deepStrictEqual(
+  rewrittenAfterEmpty,
+  { reset: false, offset: 0, historyNotBeforeMs: watcherStartedAtMs },
+  "the cutoff survives a truncate-to-zero poll before the rewrite"
+);
+
+const appended = resolveSessionTailState(
+  900,
+  950,
+  watcherStartedAtMs,
+  rewrittenAfterEmpty.historyNotBeforeMs
+);
+assert.deepStrictEqual(
+  appended,
+  { reset: false, offset: 900, historyNotBeforeMs: watcherStartedAtMs },
+  "regular appends keep the cutoff"
+);
+
+assert.strictEqual(
+  resolveSessionTailState(100, 150, watcherStartedAtMs, undefined).historyNotBeforeMs,
+  watcherStartedAtMs,
+  "a tracked session without a stored cutoff falls back to the watcher cutoff"
+);
+assert.strictEqual(
+  isHistoricalSessionCompletion(oldResumedCompletion, resumedSession, appended.historyNotBeforeMs),
+  true,
+  "a rewritten log cannot replay a completion older than the watcher"
 );
 
 console.log("Session event tests passed.");
