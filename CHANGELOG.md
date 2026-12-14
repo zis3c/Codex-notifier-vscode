@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.1.16] - 2026-12-14
+
+- Fixed startup notification replays when a Codex session log is truncated or rewritten. The watcher now keeps a per-session history cutoff for its whole lifetime and resets its tail offset correctly, so historical `task_complete` and `request_user_input` events can no longer retrigger sounds. Added regression tests covering truncate-to-zero-then-rewrite. Fixes [#11](https://github.com/zis3c/Codex-notifier-vscode/issues/11).
+
 ## [0.1.15] - 2026-11-26
 
 - Renamed the Remote SSH companion package to `codex-notifier-ssh` because the Marketplace name `codex-notifier-remote` was unavailable. The display name remains `Codex Notifier Remote`. Remote SSH users install `zis3c.codex-notifier-ssh` on the SSH host.
